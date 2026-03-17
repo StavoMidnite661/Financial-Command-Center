@@ -1,0 +1,227 @@
+// SOLVR Internal Ledger Schema
+// Distributed Log System with Internal Stored Value
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = "file:../db/internal-ledger.db"
+}
+
+// Master Account - The reserve pool backing all internal credits
+model MasterAccount {
+  id              String   @id @default("MASTER-001")
+  name            String   @default("SOLVR Master Reserve")
+  totalReserve    Float    @default(0)
+  creditsIssued   Float    @default(0)
+  creditsReserved Float    @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+// Internal Accounts - Departments, Vendors, Employees
+model InternalAccount {
+  id            String   @id @default(cuid())
+  accountNumber String   @unique
+  name          String
+  type          AccountType
+  balance       Float    @default(0)
+  creditLimit   Float    @default(0)
+  status        AccountStatus @default(ACTIVE)
+  metadata      String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  // SDK.finance Integration
+  externalId      String?   // SDK.finance wallet/coin ID
+  externalSource  String?   @default("SDK_FINANCE")
+  
+  ledgerEntries           LedgerEntry[]
+  fromTransactions        Transaction[]       @relation("FromTransactions")
+  toTransactions          Transaction[]       @relation("ToTransactions")
+  
+  @@index([accountNumber])
+  @@index([type])
+}
+
+enum AccountType {
+  MASTER
+  DEPARTMENT
+  VENDOR
+  EMPLOYEE
+  PROJECT
+  SERVICE
+  ESCROW
+  TREASURY
+  UTILITY
+}
+
+enum AccountStatus {
+  ACTIVE
+  FROZEN
+  CLOSED
+  PENDING
+}
+
+// Distributed Log - Every transaction is an immutable log entry
+model LedgerEntry {
+  id              String   @id @default(cuid())
+  sequenceNumber  Int
+  transactionId   String
+  accountId       String
+  entryType       EntryType
+  amount          Float
+  balanceAfter    Float
+  description     String?
+  reference       String?
+  timestamp       DateTime @default(now())
+  hash            String   @unique
+  previousHash    String?
+  createdAt       DateTime @default(now())
+  
+  account         InternalAccount @relation(fields: [accountId], references: [id])
+  transaction     Transaction @relation(fields: [transactionId], references: [id])
+  
+  @@index([sequenceNumber])
+  @@index([accountId])
+  @@index([timestamp])
+}
+
+enum EntryType {
+  CREDIT
+  DEBIT
+  TRANSFER_IN
+  TRANSFER_OUT
+  RESERVE
+  RELEASE
+  ADJUSTMENT
+  ISSUANCE
+  REDEMPTION
+}
+
+// Transactions - Group related ledger entries
+model Transaction {
+  id              String   @id @default(cuid())
+  transactionType TransactionType
+  fromAccountId   String?
+  toAccountId     String?
+  amount          Float
+  currency        String   @default("SCRED")
+  status          TransactionStatus @default(PENDING)
+  priority        Priority @default(NORMAL)
+  purpose         String?
+  reference       String?  @unique
+  externalRef     String?
+  metadata        String?
+  createdBy       String?
+  approvedBy      String?
+  approvedAt      DateTime?
+  processedAt     DateTime?
+  settledAt       DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  // SDK.finance Integration
+  externalTxId    String?   // SDK.finance transaction ID
+  externalSource  String?   @default("SDK_FINANCE")
+  sweepingStatus  String?   // omnibus sweeping status (v4.53.0)
+  
+  fromAccount     InternalAccount? @relation("FromTransactions", fields: [fromAccountId], references: [id])
+  toAccount       InternalAccount? @relation("ToTransactions", fields: [toAccountId], references: [id])
+  ledgerEntries   LedgerEntry[]
+  settlementBatch SettlementBatch? @relation(fields: [settlementBatchId], references: [id])
+  settlementBatchId String?
+  
+  @@index([transactionType])
+  @@index([status])
+  @@index([createdAt])
+}
+
+enum TransactionType {
+  ISSUANCE
+  REDEMPTION
+  TRANSFER
+  PAYMENT
+  SETTLEMENT
+  UTILITY_PAYMENT
+  REQUISITION
+  VENDOR_PAYMENT
+  ALLOCATION
+  ADJUSTMENT
+}
+
+enum TransactionStatus {
+  DRAFT
+  PENDING
+  QUEUED
+  PROCESSING
+  SETTLED
+  COMPLETED
+  FAILED
+  CANCELLED
+  REVERSED
+}
+
+enum Priority {
+  NORMAL
+  URGENT
+  CRITICAL
+}
+
+// Settlement Batches
+model SettlementBatch {
+  id              String   @id @default(cuid())
+  batchNumber     String   @unique
+  status          BatchStatus @default(PENDING)
+  totalCount      Int      @default(0)
+  totalAmount     Float    @default(0)
+  scheduledAt     DateTime?
+  processedAt     DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  transactions    Transaction[]
+  
+  @@index([status])
+}
+
+enum BatchStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+// Exchange Rate
+model ExchangeRate {
+  id              String   @id @default(cuid())
+  fromCurrency    String
+  toCurrency      String   @default("SCRED")
+  rate            Float
+  effectiveAt     DateTime @default(now())
+  expiresAt       DateTime?
+  createdAt       DateTime @default(now())
+  
+  @@unique([fromCurrency, toCurrency, effectiveAt])
+}
+
+// Audit Log
+model AuditLog {
+  id          String   @id @default(cuid())
+  action      String
+  entityType  String
+  entityId    String
+  oldValues   String?
+  newValues   String?
+  userId      String?
+  ipAddress   String?
+  userAgent   String?
+  timestamp   DateTime @default(now())
+  
+  @@index([entityType, entityId])
+  @@index([timestamp])
+}
